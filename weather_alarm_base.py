@@ -687,23 +687,17 @@ class WeatherAlarmBase(hass.Hass):
                     self.log(f"Rate limit active for {recipient_name}, skipping notification")
                     continue
 
-                # A forecast can stand for days: the same warning twice a day at most.
-                if not message_gate.passes(self, message_gate.NOW, self.alert_name, limit_message,
-                                           recipient_name, full_message, repeat_s=12 * 3600):
-                    self.recipient_cooldowns[recipient_name][limit_message] = now
-                    self._save_state()
-                    continue
                 try:
-                    answer = self.call_service(
-                        "notify/{}".format(recipient_name),
-                        title=title,
-                        message=full_message,
-                        data=self._notification_data()
-                    )
-                    if not message_gate.was_told(answer):
-                        message_gate.not_told(self.alert_name, limit_message, recipient_name)
+                    # A forecast can stand for days: the same warning again after six hours.
+                    outcome, _ = message_gate.deliver(
+                        self, message_gate.NOW, self.alert_name, limit_message, recipient_name, full_message,
+                        lambda t=recipient_name: self.call_service(
+                            "notify/{}".format(t), title=title, message=full_message, data=self._notification_data()),
+                        repeat_s=6 * 3600)
                     self.recipient_cooldowns[recipient_name][limit_message] = now
                     self._save_state()
+                    if outcome in (message_gate.OUT_KEPT, message_gate.OUT_TOLD):
+                        continue
                     self.last_notification_time[recipient_name] = now
                     self.log(f"Notification sent to {recipient_name}")
                 except Exception as e:
