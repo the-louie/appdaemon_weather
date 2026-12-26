@@ -498,7 +498,7 @@ class WeatherAlarmBase(hass.Hass):
         Observed live 2026-08-31:
 
             Wind speed 36.0 triggers limit: Jätteblåsigt!
-            Rate limit active for mobile_app_pixel_9_pro, skipping notification
+            Rate limit active for mobile_app_phone_a, skipping notification
 
         - the single most severe hour in the forecast, discarded after a dozen
         'Lite blåsigt' entries had already consumed the budget. An alarm that

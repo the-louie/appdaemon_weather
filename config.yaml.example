@@ -55,7 +55,7 @@ WindAlarm:
   # standing condition. Default: /conf/weather_alarm_<AppName>.json
   # state_file: /conf/weather_alarm_WindAlarm.json
   recipients:
-    - notification_target: mobile_app_iphone_27
+    - notification_target: mobile_app_phone_a
       startup_message: true
       time_of_day: "18:15"
   # AppDaemon reserves `name:` — it injects the app's YAML key there and
@@ -75,10 +75,10 @@ RainAlarm:
   class: WeatherRainAlarm
   device_id: "8a9282bcd3f3555085c7dd8c3f"
   recipients:
-    - notification_target: mobile_app_iphone_27
+    - notification_target: mobile_app_phone_a
       startup_message: true
       time_of_day: "18:15"
-    - notification_target: mobile_app_iphone_27_2
+    - notification_target: mobile_app_phone_b
       startup_message: false
       time_of_day: "12:15"
   alert_name: "Regn"
@@ -94,7 +94,7 @@ TemperatureAlarm:
   class: WeatherTemperatureAlarm
   device_id: "8a9282bcd3f3555085c7dd8c3f"
   recipients:
-    - notification_target: mobile_app_iphone_27
+    - notification_target: mobile_app_phone_a
       startup_message: true
       time_of_day: "18:15"
   alert_name: "Temperatur"
