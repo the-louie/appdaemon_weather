@@ -10,6 +10,9 @@ import message_gate
 import notification_policy as policy
 
 
+LOOK_AGAIN_S = 600  # after a warning that Home Assistant did not take
+
+
 class WeatherAlarmBase(hass.Hass):
     """Base class for weather alarm apps with shared functionality."""
 
@@ -694,6 +697,10 @@ class WeatherAlarmBase(hass.Hass):
                         lambda t=recipient_name: self.call_service(
                             "notify/{}".format(t), title=title, message=full_message, data=self._notification_data()),
                         repeat_s=6 * 3600)
+                    if outcome == message_gate.OUT_FAILED:
+                        self.log(f"Home Assistant did not take the message to {recipient_name}", level="WARNING")
+                        self._look_again_soon()
+                        continue
                     self.recipient_cooldowns[recipient_name][limit_message] = now
                     self._save_state()
                     if outcome in (message_gate.OUT_KEPT, message_gate.OUT_TOLD):
@@ -702,8 +709,19 @@ class WeatherAlarmBase(hass.Hass):
                     self.log(f"Notification sent to {recipient_name}")
                 except Exception as e:
                     self.log(f"Error sending notification to {recipient_name}: {e}")
+                    self._look_again_soon()
             else:
                 self.log(f"Cooldown active for {recipient_name} on limit '{limit_message}'")
+
+    def _look_again_soon(self):
+        """The forecast is looked at once a day: a warning that failed must not wait until tomorrow."""
+        if getattr(self, "_again", None) is not True:
+            self._again = True
+            self.run_in(self._again_now, LOOK_AGAIN_S)
+
+    def _again_now(self, kwargs):
+        self._again = False
+        self.check_weather_forecast()
 
     def _report_gate(self, key, target, urgency, send, reason):
         """Count the decision in irisone.notify_gate_stats (IQ-28). Never blocks a send."""
