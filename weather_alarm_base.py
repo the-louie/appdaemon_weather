@@ -6,6 +6,7 @@ from typing import Dict
 import appdaemon.plugins.hass.hassapi as hass
 
 import irisone_bus
+import message_gate
 import notification_policy as policy
 
 
@@ -686,13 +687,21 @@ class WeatherAlarmBase(hass.Hass):
                     self.log(f"Rate limit active for {recipient_name}, skipping notification")
                     continue
 
+                # A forecast can stand for days: the same warning twice a day at most.
+                if not message_gate.passes(self, message_gate.NOW, self.alert_name, limit_message,
+                                           recipient_name, full_message, repeat_s=12 * 3600):
+                    self.recipient_cooldowns[recipient_name][limit_message] = now
+                    self._save_state()
+                    continue
                 try:
-                    self.call_service(
+                    answer = self.call_service(
                         "notify/{}".format(recipient_name),
                         title=title,
                         message=full_message,
                         data=self._notification_data()
                     )
+                    if not message_gate.was_told(answer):
+                        message_gate.not_told(self.alert_name, limit_message, recipient_name)
                     self.recipient_cooldowns[recipient_name][limit_message] = now
                     self._save_state()
                     self.last_notification_time[recipient_name] = now
