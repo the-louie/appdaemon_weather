@@ -407,11 +407,13 @@ class WeatherAlarmBase(hass.Hass):
 
             if response is None:
                 self._log_with_level("No response from weather service", "WARNING")
+                self._look_again_soon()
                 return
 
             forecast_data = self._extract_forecast_data(response)
             if forecast_data is None:
                 self._log_with_level("Could not extract forecast data from response", "WARNING")
+                self._look_again_soon()
                 return
 
             self._check_forecast_data(forecast_data)
@@ -422,10 +424,13 @@ class WeatherAlarmBase(hass.Hass):
 
         except ValueError as e:
             self._log_with_level(f"Value error in weather service call: {e}", "ERROR")
+            self._look_again_soon()
         except TypeError as e:
             self._log_with_level(f"Type error in weather service call: {e}", "ERROR")
+            self._look_again_soon()
         except Exception as e:
             self._log_with_level(f"Unexpected error checking weather forecast: {e}", "ERROR")
+            self._look_again_soon()
             # Log the full exception for debugging
             import traceback
             self._log_with_level(f"Full traceback: {traceback.format_exc()}", "ERROR")
@@ -714,7 +719,7 @@ class WeatherAlarmBase(hass.Hass):
                 self.log(f"Cooldown active for {recipient_name} on limit '{limit_message}'")
 
     def _look_again_soon(self):
-        """The forecast is looked at once a day: a warning that failed must not wait until tomorrow."""
+        """The forecast is looked at once a day: a look or a warning that failed must not wait until tomorrow."""
         if getattr(self, "_again", None) is not True:
             self._again = True
             self.run_in(self._again_now, LOOK_AGAIN_S)
