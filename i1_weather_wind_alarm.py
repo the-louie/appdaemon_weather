@@ -76,6 +76,13 @@ class WeatherWindAlarm(WeatherAlarmBase):
         # Unit is validated in initialize(), so this cannot raise here.
         return to_metres_per_second(value, self.wind_speed_unit)
 
+    @staticmethod
+    def _severity_key(match):
+        """Of the hours in the worst band, tell about the strongest gust, not the first."""
+        value = match[1]
+        cooldown, when = WeatherAlarmBase._severity_key(match)
+        return (cooldown, -value, when)
+
     def _get_weather_description(self):
         """Get weather description for logging."""
         return "Wind speed"

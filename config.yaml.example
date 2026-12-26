@@ -64,12 +64,22 @@ WindAlarm:
   # `alert_name:` instead; it falls back to the app key if unset. (T-53)
   alert_name: "Vind"
   # Severe weather only (owner 2026-11-11, T-75): milder bands were removed.
+  # The value is the strongest GUST in the 48 h forecast, not the mean wind.
+  # The forecast is looked at once a day (time_of_day) and after a restart, and
+  # 20 h between messages gives at most one a day while the wind goes up and
+  # down around the limit. Not 24 h: a check a second early would skip a day.
+  # Above quiet_bypass_cooldown, so a restart at night wakes nobody.
   limits:
     - lt: 1000
       gt: 40
       message: "STORM VARNING!"
       msg_cooldown: 3600
       urgent: true   # required (T-72e): reaches you when away?
+    - lt: 40
+      gt: 20
+      message: "Hårda vindbyar"
+      msg_cooldown: 72000
+      urgent: true
 RainAlarm:
   module: i1_weather_rain_alarm
   class: WeatherRainAlarm

@@ -364,10 +364,8 @@ class WeatherAlarmBase(hass.Hass):
                 last_time = self.recipient_cooldowns[recipient_name][message]
                 if (now - last_time) > max_age:
                     del self.recipient_cooldowns[recipient_name][message]
-
-            # Remove empty recipient entries
-            if not self.recipient_cooldowns[recipient_name]:
-                del self.recipient_cooldowns[recipient_name]
+            # The person stays, also with an empty list: without it their next warning
+            # would raise KeyError and never be sent.
 
     def _log_with_level(self, message, level="INFO"):
         """Log message with specified level."""
@@ -646,6 +644,8 @@ class WeatherAlarmBase(hass.Hass):
         # Create notification message
         message = f"{limit_message} ({weather_value:.1f} {self._get_weather_unit()})"
         if forecast_time:
+            if forecast_time.tzinfo:  # the forecast is in UTC, the reader is not
+                forecast_time = forecast_time.astimezone()
             time_str = forecast_time.strftime("%Y-%m-%d %H:%M")
             full_message = f"{message}\nForecast time: {time_str}"
         else:
@@ -669,6 +669,7 @@ class WeatherAlarmBase(hass.Hass):
                 f"band cooldown {cooldown_seconds}s is above the "
                 f"{self.quiet_bypass_cooldown}s critical threshold"
             )
+            self._look_again_in_the_morning()
             return
 
         # Per-band urgency (owner, IQ-23): the gate runs first, and a drop touches
@@ -706,10 +707,14 @@ class WeatherAlarmBase(hass.Hass):
                         self.log(f"Home Assistant did not take the message to {recipient_name}", level="WARNING")
                         self._look_again_soon()
                         continue
+                    if outcome == message_gate.OUT_KEPT:
+                        # Too many messages just now. The daily one would tell it after the wind.
+                        self._look_again_soon()
+                        continue
+                    if outcome == message_gate.OUT_TOLD:
+                        continue
                     self.recipient_cooldowns[recipient_name][limit_message] = now
                     self._save_state()
-                    if outcome in (message_gate.OUT_KEPT, message_gate.OUT_TOLD):
-                        continue
                     self.last_notification_time[recipient_name] = now
                     self.log(f"Notification sent to {recipient_name}")
                 except Exception as e:
@@ -726,6 +731,20 @@ class WeatherAlarmBase(hass.Hass):
 
     def _again_now(self, kwargs):
         self._again = False
+        self.check_weather_forecast()
+
+    def _look_again_in_the_morning(self):
+        """Held for the night: look when the quiet hours end, not at the next daily check."""
+        if getattr(self, "_morning", None) is not True:
+            self._morning = True
+            now = self.get_now()
+            end = now.replace(hour=self.quiet_end, minute=1, second=0, microsecond=0)
+            if end <= now:
+                end += timedelta(days=1)
+            self.run_in(self._morning_now, (end - now).total_seconds())
+
+    def _morning_now(self, kwargs):
+        self._morning = False
         self.check_weather_forecast()
 
     def _report_gate(self, key, target, urgency, send, reason):
