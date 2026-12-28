@@ -11,6 +11,7 @@ import notification_policy as policy
 
 
 LOOK_AGAIN_S = 600  # after a warning that Home Assistant did not take
+REPEAT_S = 6 * 3600  # a forecast can stand for days: the same warning again after six hours
 
 
 class WeatherAlarmBase(hass.Hass):
@@ -37,9 +38,10 @@ class WeatherAlarmBase(hass.Hass):
         self.log(f"Loading {self.__class__.__name__}()")
         # A-71.5: an older shared module winning AppDaemon's import path must stop
         # the app here, where the watchdog sees it, not at the 18:15 check.
-        if not hasattr(policy, "should_notify") or not hasattr(irisone_bus, "presence_for_target"):
+        if (not hasattr(policy, "should_notify") or not hasattr(irisone_bus, "presence_for_target")
+                or not hasattr(message_gate, "passed")):
             raise RuntimeError(f"stale shared module on the import path: "
-                               f"{policy.__file__}, {irisone_bus.__file__}")
+                               f"{policy.__file__}, {irisone_bus.__file__}, {message_gate.__file__}")
         # (band message, recipient) -> presence `since` of the last logged drop (O3).
         self._drop_logged = {}
 
@@ -242,7 +244,7 @@ class WeatherAlarmBase(hass.Hass):
             for limit in self.limits:
                 message = limit.get("message", "default")
                 cooldown = limit.get("msg_cooldown", 86400)
-                seed = epoch_now() - cooldown
+                seed = epoch_now() - max(cooldown, REPEAT_S)  # never told, see OUT_TOLD
                 value = saved.get(message, seed)
                 if not isinstance(value, (int, float)):
                     value = seed
@@ -522,6 +524,7 @@ class WeatherAlarmBase(hass.Hass):
             return
 
         matches = []
+        usable = False
         for forecast in forecast_data:
             if not isinstance(forecast, dict):
                 continue
@@ -535,6 +538,7 @@ class WeatherAlarmBase(hass.Hass):
                 self.log(f"Skipping invalid weather value: {weather_value}")
                 continue
 
+            usable = True
             limit = self._match_limit(weather_value)
             if limit is None:
                 continue
@@ -542,10 +546,18 @@ class WeatherAlarmBase(hass.Hass):
             forecast_time = self._parse_forecast_time(forecast.get('datetime'))
             matches.append((limit, weather_value, forecast_time))
 
-        if not matches:
+        if not usable:  # no hours, or hours without a value, say nothing: that is not calm weather
+            self._log_with_level("No usable value in the forecast", "WARNING")
+            self._look_again_soon()
             return
 
-        limit, weather_value, forecast_time = min(matches, key=self._severity_key)
+        limit, weather_value, forecast_time = min(matches, key=self._severity_key, default=(None, None, None))
+        # A warning that was held back stands in the daily message. Not when the forecast has changed.
+        message_gate.passed(self.alert_name, [m for m in (b.get("message") for b in self.limits)
+                                              if limit is None or m != limit.get("message")])
+        if limit is None:
+            return
+
         self.log(
             f"{self._get_weather_description()} {weather_value} "
             f"{self._get_weather_unit()} triggers limit: {limit.get('message')} "
@@ -693,16 +705,16 @@ class WeatherAlarmBase(hass.Hass):
             if self._should_send_notification(recipient_name, limit_message, cooldown_seconds, now):
                 # Check rate limiting
                 if not self._check_rate_limit(recipient_name, now):
-                    self.log(f"Rate limit active for {recipient_name}, skipping notification")
+                    self.log(f"Rate limit active for {recipient_name}, looking again soon")
+                    self._look_again_soon()
                     continue
 
                 try:
-                    # A forecast can stand for days: the same warning again after six hours.
                     outcome, _ = message_gate.deliver(
                         self, message_gate.NOW, self.alert_name, limit_message, recipient_name, full_message,
                         lambda t=recipient_name: self.call_service(
                             "notify/{}".format(t), title=title, message=full_message, data=self._notification_data()),
-                        repeat_s=6 * 3600)
+                        repeat_s=REPEAT_S)
                     if outcome == message_gate.OUT_FAILED:
                         self.log(f"Home Assistant did not take the message to {recipient_name}", level="WARNING")
                         self._look_again_soon()
@@ -712,6 +724,10 @@ class WeatherAlarmBase(hass.Hass):
                         self._look_again_soon()
                         continue
                     if outcome == message_gate.OUT_TOLD:
+                        # The gate has it as sent, this app has not: it was stopped in the middle of the
+                        # call, and nobody knows if it came through. Told again when REPEAT_S has gone.
+                        if now - self.recipient_cooldowns[recipient_name].get(limit_message, 0) >= REPEAT_S:
+                            self._look_again_soon()
                         continue
                     self.recipient_cooldowns[recipient_name][limit_message] = now
                     self._save_state()
@@ -741,7 +757,8 @@ class WeatherAlarmBase(hass.Hass):
             end = now.replace(hour=self.quiet_end, minute=1, second=0, microsecond=0)
             if end <= now:
                 end += timedelta(days=1)
-            self.run_in(self._morning_now, (end - now).total_seconds())
+            # Real seconds, also in the night the clock changes: `end` still has tonight's offset.
+            self.run_in(self._morning_now, end.replace(tzinfo=None).timestamp() - now.timestamp())
 
     def _morning_now(self, kwargs):
         self._morning = False
